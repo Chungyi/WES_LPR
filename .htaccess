@@ -1,0 +1,69 @@
+# 校園車牌查詢系統：Apache 2.4 設定（和 index.html 放在同一個資料夾）
+# 需要：AllowOverride All，並啟用模組 rewrite、headers、deflate、filter
+#   Debian／Ubuntu：sudo a2enmod rewrite headers deflate filter ssl
+# GitHub Pages 不會使用這個檔案，留在程式庫裡沒有影響。
+
+DirectoryIndex index.html
+Options -Indexes
+
+# ---------- 檔案類型 ----------
+# .mjs 的類型不對，瀏覽器會拒絕執行，AI 就無法載入
+AddType text/javascript .js .mjs
+AddType application/wasm .wasm
+AddType application/manifest+json .webmanifest
+AddType application/octet-stream .onnx
+AddCharset utf-8 .html .css .js .mjs .webmanifest
+
+# ---------- 轉到 HTTPS、擋住不該公開的檔案 ----------
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # 不屬於網站的檔案，萬一誤傳上來也看不到
+  RewriteRule ^(\.git|apps-script|docs|test-local)(/|$) - [R=404,L]
+  RewriteRule (^|/)(\.gitignore|\.htaccess|[^/]+\.(md|gs|csv|xlsx?))$ - [R=404,L,NC]
+
+  # 沒有 HTTPS 就無法使用相機與 Google 登入。
+  # X-Forwarded-Proto：前面有反向代理（例如 Cloudflare）時避免無限轉址
+  # .well-known：保留給 Let's Encrypt 驗證網域
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteCond %{REQUEST_URI} !^/\.well-known/
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+</IfModule>
+
+# ---------- 壓縮 ----------
+# AI 執行程式壓縮後約 4～7 MB，沒壓縮是 14～27 MB
+<IfModule mod_deflate.c>
+  <IfModule mod_filter.c>
+    AddOutputFilterByType DEFLATE text/html text/css text/javascript application/manifest+json application/wasm application/octet-stream
+  </IfModule>
+</IfModule>
+
+# ---------- 快取 ----------
+# 壓縮會改變 ETag，使「檔案沒變」的檢查失效而重傳整個檔案，所以改用最後修改時間判斷
+FileETag None
+
+<IfModule mod_headers.c>
+  # 網頁與程式：每次都向伺服器確認有沒有新版
+  Header set Cache-Control "no-cache"
+
+  # AI 模型與執行程式：檔名或資料夾名稱帶有版本，可以長期快取（更新時要改名）
+  <FilesMatch "\.(onnx|wasm|mjs)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+
+  # ---------- 安全標頭 ----------
+  Header set X-Content-Type-Options "nosniff"
+  Header set Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+  # 下面兩項不能設得更嚴（no-referrer、same-origin），否則 Google 登入會失敗
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+  Header set Cross-Origin-Opener-Policy "same-origin-allow-popups"
+
+  # 系統本身不允許被別的網站嵌入；about.html 要嵌入學校網站，所以不限制
+  <FilesMatch "^index\.html$">
+    Header set Content-Security-Policy "frame-ancestors 'none'"
+  </FilesMatch>
+
+  # 確認 HTTPS 與憑證自動續期都正常後，再拿掉下一行的 #（啟用後瀏覽器一年內只用 HTTPS）
+  # Header set Strict-Transport-Security "max-age=31536000"
+</IfModule>
